@@ -26,7 +26,6 @@ class ScannerViewModel : ViewModel() {
         detailedLogs += "\n• $msg"
     }
 
-    // Catálogo para autocompletar la descripción del régimen fiscal si el backend la manda vacía
     private fun getRegimenDescripcion(code: String?): String {
         return when (code) {
             "601" -> "601 - General de Ley Personas Morales"
@@ -48,6 +47,22 @@ class ScannerViewModel : ViewModel() {
             "624" -> "624 - Coordinados"
             "625" -> "625 - Régimen de las Actividades Empresariales con ingresos a través de Plataformas Tecnológicas"
             "626" -> "626 - Régimen Simplificado de Confianza (RESICO)"
+            else -> code ?: "Sin especificar"
+        }
+    }
+
+    private fun getUsoCfdiDescripcion(code: String?): String {
+        return when (code) {
+            "G01" -> "G01 - Adquisición de mercancías"
+            "G02" -> "G02 - Devoluciones, descuentos o bonificaciones"
+            "G03" -> "G03 - Gastos en general"
+            "I01" -> "I01 - Construcciones"
+            "I04" -> "I04 - Equipo de cómputo y accesorios"
+            "I08" -> "I08 - Otra maquinaria y equipo"
+            "D01" -> "D01 - Honorarios médicos, dentales y gastos hospitalarios"
+            "D02" -> "D02 - Gastos médicos por incapacidad o discapacidad"
+            "S01" -> "S01 - Sin efectos fiscales"
+            "CP01" -> "CP01 - Pagos"
             else -> code ?: "Sin especificar"
         }
     }
@@ -77,7 +92,8 @@ class ScannerViewModel : ViewModel() {
                     }
 
                     // --- PASO 1: DESENCRIPTACIÓN FISCAL ---
-                    appendLog("--- [1/3] SERVIDOR FISCAL (Desencriptar) ---")
+                    appendLog("--- [1/3] SERVIDOR FISCAL (Desencriptار) ---")
+
                     val decryptReq = DecryptRequest(
                         rfc = fiscalPayload.rfc,
                         razonSocial = fiscalPayload.razonSocial,
@@ -131,31 +147,30 @@ class ScannerViewModel : ViewModel() {
                     // --- PASO 3: ENVÍO DE CORREO INMEDIATO ---
                     appendLog("--- [3/3] ENVÍO DE CORREO (Immediate Sending) ---")
 
-                    val regCode = detail.regimenFiscal ?: ""
-                    val regDesc = if (!detail.regimenFiscalDescripcion.isNullOrBlank()) {
-                        detail.regimenFiscalDescripcion!!
-                    } else {
-                        getRegimenDescripcion(regCode)
+                    val regCode = detail.regimenFiscal ?: fiscalPayload.regimenFiscal ?: ""
+                    val regDesc = when {
+                        !detail.regimenFiscalDescripcion.isNullOrBlank() -> detail.regimenFiscalDescripcion!!
+                        else -> getRegimenDescripcion(regCode)
                     }
 
-                    val usoCode = detail.usoCFDI ?: ""
-                    val usoDesc = if (!detail.usoCFDIDescripcion.isNullOrBlank()) {
-                        detail.usoCFDIDescripcion!!
-                    } else {
-                        "$usoCode - Gastos en general"
+                    val usoCode = detail.usoCFDI ?: fiscalPayload.usoCFDI ?: ""
+                    // Priorizamos de forma robusta la descripción devuelta por el servidor desencriptado
+                    val usoDesc = when {
+                        !detail.usoCFDIDescripcion.isNullOrBlank() -> detail.usoCFDIDescripcion!!
+                        else -> getUsoCfdiDescripcion(usoCode)
                     }
 
                     val paramsMap = mutableMapOf<String, String>()
-                    paramsMap["rfc"] = detail.rfc ?: ""
-                    paramsMap["razonSocial"] = detail.razonSocial ?: ""
-                    paramsMap["codigoPostal"] = detail.codigoPostal ?: ""
+                    paramsMap["rfc"] = detail.rfc ?: fiscalPayload.rfc ?: ""
+                    paramsMap["razonSocial"] = detail.razonSocial ?: fiscalPayload.razonSocial ?: ""
+                    paramsMap["codigoPostal"] = detail.codigoPostal ?: fiscalPayload.codigoPostal ?: ""
                     paramsMap["regimenFiscal"] = regCode
                     paramsMap["regimenFiscalDescripcion"] = regDesc
                     paramsMap["usoCFDI"] = usoCode
                     paramsMap["usoCFDIDescripcion"] = usoDesc
                     paramsMap["latitude"] = "25.7345933"
                     paramsMap["longitude"] = "-100.36958"
-                    //PRD: 4A83      DMO: 8D06
+
                     val emailRequest = ImmediateSendingRequest(
                         templateId = "4A83",
                         recipients = listOf(targetEmail),

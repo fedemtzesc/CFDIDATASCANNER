@@ -56,8 +56,16 @@ dependencies {
     // ViewModel Compose
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
 
-    // ZXing Embedded: El único y definitivo que lee cualquier QR fiscal al putazo
+    // ZXing Embedded (Se puede conservar por compatibilidad o eliminar si ya usas 100% ML Kit)
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+
+    // Google ML Kit Barcode Scanning (Lectura ultrarrápida nativa)
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+
+    // CameraX para el visor de alta velocidad
+    implementation("androidx.camera:camera-camera2:1.3.1")
+    implementation("androidx.camera:camera-lifecycle:1.3.1")
+    implementation("androidx.camera:camera-view:1.3.1")
 
     // Iconos extendidos de Material Design (para el login)
     implementation("androidx.compose.material:material-icons-extended:1.6.0")

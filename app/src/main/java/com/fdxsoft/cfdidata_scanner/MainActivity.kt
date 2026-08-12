@@ -3,6 +3,7 @@ package com.fdxsoft.cfdidata_scanner
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +23,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.journeyapps.barcodescanner.BarcodeView
 import com.journeyapps.barcodescanner.DefaultDecoderFactory
 import com.google.zxing.BarcodeFormat
+import com.google.zxing.DecodeHintType
 import com.fdxsoft.cfdidata_scanner.ui.viewmodel.ScannerViewModel
 import com.fdxsoft.cfdidata_scanner.ui.login.LoginScreen
 import com.fdxsoft.cfdidata_scanner.ui.login.LoginViewModel
@@ -131,7 +133,7 @@ fun MainScreen(
                         .height(260.dp)
                         .padding(bottom = 8.dp)
                 ) {
-                    ZXingCameraView(
+                    FastZXingCameraView(
                         onQrScanned = { qrValue ->
                             isScanning = false
                             viewModel.processScannedQr(qrValue)
@@ -169,11 +171,11 @@ fun MainScreen(
             }
         }
 
-        // VISOR DE LOGS INTERNOS GIGANTE (Ocupa todo el espacio inferior restante)
+        // VISOR DE LOGS INTERNOS GIGANTE
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f) // <--- Aquí está el cambio clave para hacerlo enorme
+                .weight(1f)
                 .padding(top = 4.dp, bottom = 4.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
         ) {
@@ -201,14 +203,16 @@ fun MainScreen(
 }
 
 @Composable
-fun ZXingCameraView(onQrScanned: (String) -> Unit) {
+fun FastZXingCameraView(onQrScanned: (String) -> Unit) {
     var scannedAlready by remember { mutableStateOf(false) }
 
     AndroidView(
         factory = { ctx ->
             BarcodeView(ctx).apply {
                 val formats = listOf(BarcodeFormat.QR_CODE)
-                decoderFactory = DefaultDecoderFactory(formats)
+                val hints = mapOf(DecodeHintType.POSSIBLE_FORMATS to formats)
+                decoderFactory = DefaultDecoderFactory(formats, hints, null, 0)
+
                 resume()
                 decodeSingle { result ->
                     if (!scannedAlready && result.text != null) {
