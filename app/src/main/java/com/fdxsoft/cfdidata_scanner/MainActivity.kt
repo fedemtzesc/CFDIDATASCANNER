@@ -1,6 +1,7 @@
 package com.fdxsoft.cfdidata_scanner
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
@@ -14,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -24,22 +26,22 @@ import com.journeyapps.barcodescanner.BarcodeView
 import com.journeyapps.barcodescanner.DefaultDecoderFactory
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.DecodeHintType
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import com.fdxsoft.cfdidata_scanner.ui.viewmodel.ScannerViewModel
 import com.fdxsoft.cfdidata_scanner.ui.login.LoginScreen
 import com.fdxsoft.cfdidata_scanner.ui.login.LoginViewModel
 
 class MainActivity : ComponentActivity() {
 
-    private val requestPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
+    private val requestPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
     ) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
+        checkAndRequestPermissions()
 
         setContent {
             MaterialTheme {
@@ -58,7 +60,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         MainScreen(
                             hasCameraPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
-                            onRequestPermission = { requestPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                            onRequestPermissions = { checkAndRequestPermissions() },
                             onLogout = { isLoggedIn = false }
                         )
                     }
@@ -66,16 +68,37 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun checkAndRequestPermissions() {
+        val permissionsToRequest = mutableListOf<String>()
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            permissionsToRequest.add(Manifest.permission.CAMERA)
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            permissionsToRequest.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            permissionsToRequest.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+
+        if (permissionsToRequest.isNotEmpty()) {
+            requestPermissionsLauncher.launch(permissionsToRequest.toTypedArray())
+        }
+    }
 }
 
+@SuppressLint("MissingPermission")
 @Composable
 fun MainScreen(
     hasCameraPermission: Boolean,
-    onRequestPermission: () -> Unit,
+    onRequestPermissions: () -> Unit,
     onLogout: () -> Unit
 ) {
     val viewModel: ScannerViewModel = viewModel()
     var isScanning by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val fusedLocationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
 
     Column(
         modifier = Modifier
@@ -136,7 +159,36 @@ fun MainScreen(
                     FastZXingCameraView(
                         onQrScanned = { qrValue ->
                             isScanning = false
-                            viewModel.processScannedQr(qrValue)
+
+                            // Obtener ubicación en tiempo real al escanear
+                            fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                                .addOnSuccessListener { location ->
+                                    val lat = location?.latitude ?: 0.0
+                                    val lng = location?.longitude ?: 0.0
+
+                                    if (lat != 0.0 && lng != 0.0) {
+                                        viewModel.processScannedQr(qrValue, lat, lng)
+                                    } else {
+                                        // Intento de respaldo con lastLocation si getCurrentLocation retorna null
+                                        fusedLocationClient.lastLocation.addOnSuccessListener { lastLoc ->
+                                            viewModel.processScannedQr(
+                                                qrValue,
+                                                lastLoc?.latitude ?: 0.0,
+                                                lastLoc?.longitude ?: 0.0
+                                            )
+                                        }
+                                    }
+                                }
+                                .addOnFailureListener {
+                                    // Respaldo en caso de fallo en el proveedor GPS
+                                    fusedLocationClient.lastLocation.addOnSuccessListener { lastLoc ->
+                                        viewModel.processScannedQr(
+                                            qrValue,
+                                            lastLoc?.latitude ?: 0.0,
+                                            lastLoc?.longitude ?: 0.0
+                                        )
+                                    }
+                                }
                         }
                     )
                 }
@@ -150,11 +202,16 @@ fun MainScreen(
             } else {
                 Button(
                     onClick = {
-                        if (hasCameraPermission) {
+                        val hasLocationPermission = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.ACCESS_FINE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+
+                        if (hasCameraPermission && hasLocationPermission) {
                             viewModel.resetScanner()
                             isScanning = true
                         } else {
-                            onRequestPermission()
+                            onRequestPermissions()
                         }
                     },
                     modifier = Modifier

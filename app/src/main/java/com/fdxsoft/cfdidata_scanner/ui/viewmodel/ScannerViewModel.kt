@@ -67,7 +67,11 @@ class ScannerViewModel : ViewModel() {
         }
     }
 
-    fun processScannedQr(qrContent: String) {
+    fun processScannedQr(
+        qrContent: String,
+        latitude: Double = 0.0,
+        longitude: Double = 0.0
+    ) {
         if (isLoading) return
         isLoading = true
         isReadyForNext = false
@@ -77,7 +81,7 @@ class ScannerViewModel : ViewModel() {
         try {
             val fiscalPayload = Gson().fromJson(qrContent, FiscalDataPayload::class.java)
             val targetEmail = fiscalPayload.email ?: ""
-            appendLog("QR Leído. RFC: ${fiscalPayload.rfc} | Email: $targetEmail")
+            appendLog("QR Leído. RFC: ${fiscalPayload.rfc} | Email: $targetEmail | Lat: $latitude, Lon: $longitude")
 
             viewModelScope.launch(Dispatchers.IO) {
                 try {
@@ -92,7 +96,7 @@ class ScannerViewModel : ViewModel() {
                     }
 
                     // --- PASO 1: DESENCRIPTACIÓN FISCAL ---
-                    appendLog("--- [1/3] SERVIDOR FISCAL (Desencriptار) ---")
+                    appendLog("--- [1/3] SERVIDOR FISCAL (Desencriptar) ---")
 
                     val decryptReq = DecryptRequest(
                         rfc = fiscalPayload.rfc,
@@ -103,8 +107,8 @@ class ScannerViewModel : ViewModel() {
                         regimenFiscalDescripcion = null,
                         usoCFDI = fiscalPayload.usoCFDI,
                         usoCFDIDescripcion = null,
-                        latitude = 25.7345933,
-                        longitude = -100.36958
+                        latitude = latitude,
+                        longitude = longitude
                     )
                     appendLog("Request Fiscal:\n${Gson().toJson(decryptReq)}")
 
@@ -168,8 +172,8 @@ class ScannerViewModel : ViewModel() {
                     paramsMap["regimenFiscalDescripcion"] = regDesc
                     paramsMap["usoCFDI"] = usoCode
                     paramsMap["usoCFDIDescripcion"] = usoDesc
-                    paramsMap["latitude"] = "25.7345933"
-                    paramsMap["longitude"] = "-100.36958"
+                    paramsMap["latitude"] = latitude.toString()
+                    paramsMap["longitude"] = longitude.toString()
 
                     val emailRequest = ImmediateSendingRequest(
                         templateId = "4A83",
