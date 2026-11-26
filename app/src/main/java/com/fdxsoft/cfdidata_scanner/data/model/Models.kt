@@ -19,7 +19,9 @@ data class FiscalDataPayload(
     val codigoPostal: String?,
     val email: String?,
     val regimenFiscal: String?,
-    val usoCFDI: String?
+    val regimenFiscalDescripcion: String?,
+    val usoCFDI: String?,
+    val usoCFDIDescripcion: String?
 )
 
 data class DecryptRequest(

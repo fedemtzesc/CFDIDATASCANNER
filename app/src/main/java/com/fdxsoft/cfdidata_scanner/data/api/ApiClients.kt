@@ -1,5 +1,6 @@
 package com.fdxsoft.cfdidata_scanner.data.api
 
+import com.fdxsoft.cfdidata_scanner.BuildConfig
 import com.fdxsoft.cfdidata_scanner.data.model.*
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -9,12 +10,8 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.POST
-import java.security.SecureRandom
-import java.security.cert.X509Certificate
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 interface FiscalApiService {
     @POST("api/v1/auth/log-in")
@@ -34,51 +31,40 @@ interface EasyEmailApiService {
 
 class AuthInterceptor(private val getToken: () -> String?) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): okhttp3.Response {
-        val original = chain.request()
+        val requestBuilder = chain.request().newBuilder()
         val token = getToken()
-        val requestBuilder = original.newBuilder()
         if (!token.isNullOrBlank()) {
-            requestBuilder.addHeader("Authorization", "Bearer $token")
+            requestBuilder.header("Authorization", "Bearer $token")
         }
         return chain.proceed(requestBuilder.build())
     }
 }
 
-fun OkHttpClient.Builder.ignoreAllSSLErrors(): OkHttpClient.Builder {
-    try {
-        val trustAllCerts = arrayOf<TrustManager>(object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-            override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+/**
+ * Clientes HTTP por URL base (una por ambiente). Se valida el certificado HTTPS normal:
+ * ya no se aceptan certificados inválidos. El log de red solo existe en compilaciones de
+ * depuración y no incluye cuerpos (ahí viajan contraseñas y datos fiscales).
+ */
+private fun httpClient(getToken: () -> String?): OkHttpClient {
+    val builder = OkHttpClient.Builder()
+        .addInterceptor(AuthInterceptor(getToken))
+        .readTimeout(60, TimeUnit.SECONDS)
+    if (BuildConfig.DEBUG) {
+        builder.addInterceptor(HttpLoggingInterceptor().apply {
+            level = HttpLoggingInterceptor.Level.BASIC
         })
-
-        val sslContext = SSLContext.getInstance("TLS")
-        sslContext.init(null, trustAllCerts, SecureRandom())
-        val sslSocketFactory: SSLSocketFactory = sslContext.socketFactory
-
-        this.sslSocketFactory(sslSocketFactory, trustAllCerts[0] as X509TrustManager)
-        this.hostnameVerifier { _, _ -> true }
-    } catch (e: Exception) {
-        e.printStackTrace()
     }
-    return this
+    return builder.build()
 }
 
 object RetrofitClientFiscal {
-    private const val BASE_URL = "https://cfdifast-demo.fdxsoft.com/"
-    var authToken: String? = null
+    @Volatile var authToken: String? = null
+    private val services = ConcurrentHashMap<String, FiscalApiService>()
 
-    val apiService: FiscalApiService by lazy {
-        val logging = HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BODY }
-        val client = OkHttpClient.Builder()
-            .ignoreAllSSLErrors()
-            .addInterceptor(AuthInterceptor { authToken })
-            .addInterceptor(logging)
-            .build()
-
+    fun api(baseUrl: String): FiscalApiService = services.getOrPut(baseUrl) {
         Retrofit.Builder()
-            .baseUrl(BASE_URL)
-            .client(client)
+            .baseUrl(baseUrl)
+            .client(httpClient { authToken })
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(FiscalApiService::class.java)
@@ -86,21 +72,13 @@ object RetrofitClientFiscal {
 }
 
 object RetrofitClientEasyEmail {
-    //private const val BASE_URL = "https://easyemailtemplate-demo.fdxsoft.com/"
-    private const val BASE_URL = "https://easyemailtemplate.com/"
-    var easyAuthToken: String? = null
+    @Volatile var easyAuthToken: String? = null
+    private val services = ConcurrentHashMap<String, EasyEmailApiService>()
 
-    val apiService: EasyEmailApiService by lazy {
-        val logging = HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BODY }
-        val client = OkHttpClient.Builder()
-            .ignoreAllSSLErrors()
-            .addInterceptor(AuthInterceptor { easyAuthToken })
-            .addInterceptor(logging)
-            .build()
-
+    fun api(baseUrl: String): EasyEmailApiService = services.getOrPut(baseUrl) {
         Retrofit.Builder()
-            .baseUrl(BASE_URL)
-            .client(client)
+            .baseUrl(baseUrl)
+            .client(httpClient { easyAuthToken })
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(EasyEmailApiService::class.java)

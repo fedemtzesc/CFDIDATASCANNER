@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fdxsoft.cfdidata_scanner.data.api.RetrofitClientFiscal
 import com.fdxsoft.cfdidata_scanner.data.model.LoginRequest
+import com.fdxsoft.cfdidata_scanner.env.AppEnvironment
+import com.fdxsoft.cfdidata_scanner.env.EnvironmentStore
 import com.fdxsoft.cfdidata_scanner.util.TokenManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -17,19 +19,36 @@ import kotlinx.coroutines.withContext
 class LoginViewModel(application: Application) : AndroidViewModel(application) {
     private val tokenManager = TokenManager(application)
 
-    var username by mutableStateOf("business")
-    var password by mutableStateOf("AhMesAmies2506")
+    // Sin credenciales precargadas: cada negocio entra con su cuenta de SAT.DATA.
+    var username by mutableStateOf("")
+    var password by mutableStateOf("")
     var isLoading by mutableStateOf(false)
     var errorMessage by mutableStateOf<String?>(null)
     var isLoginSuccess by mutableStateOf(false)
 
+    var environment by mutableStateOf(EnvironmentStore.get(application))
+        private set
+
     init {
         val saved = tokenManager.getToken()
-        Log.d("LOGIN_DEBUG", "Token guardado recuperado en init: $saved")
         if (!saved.isNullOrBlank()) {
             RetrofitClientFiscal.authToken = saved
             isLoginSuccess = true
         }
+    }
+
+    fun selectEnvironment(env: AppEnvironment) {
+        EnvironmentStore.set(getApplication(), env)
+        environment = env
+        errorMessage = null
+    }
+
+    /** Cierra la sesión del ambiente actual. */
+    fun logout() {
+        tokenManager.clearToken()
+        RetrofitClientFiscal.authToken = null
+        password = ""
+        isLoginSuccess = false
     }
 
     fun onLoginClick(onSuccess: () -> Unit) {
@@ -40,45 +59,33 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
 
         isLoading = true
         errorMessage = null
-        Log.d("LOGIN_DEBUG", "Iniciando petición de login para usuario: $username")
+        val baseUrl = environment.satDataUrl
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val response = RetrofitClientFiscal.apiService.login(LoginRequest(username, password))
-                Log.d("LOGIN_DEBUG", "Respuesta HTTP recibida. Código: ${response.code()}, Éxito: ${response.isSuccessful}")
+                RetrofitClientFiscal.authToken = null
+                val response = RetrofitClientFiscal.api(baseUrl).login(LoginRequest(username.trim(), password))
 
                 withContext(Dispatchers.Main) {
                     isLoading = false
-                    if (response.isSuccessful && response.body() != null) {
-                        val body = response.body()!!
-                        Log.d("LOGIN_DEBUG", "Cuerpo de respuesta OK: status=${body.status}, message=${body.message}, jwt=${body.jwt}")
-
-                        val token = body.jwt ?: ""
-                        if (body.status == true && token.isNotBlank()) {
-                            var cleanToken = token.replace("\"", "").trim()
-                            if (cleanToken.startsWith("Bearer ", ignoreCase = true)) {
-                                cleanToken = cleanToken.substring(7).trim()
-                            }
-                            tokenManager.saveToken(cleanToken)
-                            RetrofitClientFiscal.authToken = cleanToken
-                            isLoginSuccess = true
-                            Log.d("LOGIN_DEBUG", "Login exitoso, token guardado correctamente.")
-                            onSuccess()
-                        } else {
-                            errorMessage = body.message ?: "Credenciales incorrectas"
-                            Log.w("LOGIN_DEBUG", "Login rechazado por servidor: $errorMessage")
-                        }
+                    val body = response.body()
+                    val token = body?.jwt?.replace("\"", "")?.trim()?.removePrefix("Bearer ")?.trim().orEmpty()
+                    if (response.isSuccessful && body?.status == true && token.isNotBlank() && token != "NO_TOKEN") {
+                        tokenManager.saveToken(token)
+                        RetrofitClientFiscal.authToken = token
+                        isLoginSuccess = true
+                        onSuccess()
+                    } else if (response.code() == 429) {
+                        errorMessage = "Demasiados intentos. Espera un momento e intenta de nuevo."
                     } else {
-                        val errorBody = response.errorBody()?.string() ?: "Sin detalle"
-                        errorMessage = "Error en el servidor (${response.code()})"
-                        Log.e("LOGIN_DEBUG", "Error HTTP: ${response.code()} - $errorBody")
+                        errorMessage = body?.message ?: "Usuario o contraseña incorrectos (${response.code()})"
                     }
                 }
             } catch (e: Exception) {
-                Log.e("LOGIN_DEBUG", "Excepción crítica en corrutina de login: ${e.message}", e)
+                Log.e("LOGIN", "Error de red en login", e)
                 withContext(Dispatchers.Main) {
                     isLoading = false
-                    errorMessage = "Error de red: ${e.localizedMessage}"
+                    errorMessage = "No se pudo conectar con ${environment.label}: ${e.localizedMessage}"
                 }
             }
         }

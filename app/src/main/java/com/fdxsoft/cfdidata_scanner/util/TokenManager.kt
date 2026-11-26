@@ -1,25 +1,23 @@
 package com.fdxsoft.cfdidata_scanner.util
 
 import android.content.Context
-import android.util.Log
+import com.fdxsoft.cfdidata_scanner.env.EnvironmentStore
 
-class TokenManager(context: Context) {
+/** Token de SAT.DATA, uno por ambiente (el de Demo no sirve en Producción). */
+class TokenManager(private val context: Context) {
 
     private val sharedPreferences = context.getSharedPreferences("fdx_scanner_prefs", Context.MODE_PRIVATE)
 
+    private fun key(): String = KEY_JWT_TOKEN + "_" + EnvironmentStore.get(context).name
+
     fun saveToken(token: String) {
-        Log.d("CFDI_FAST_TOKEN", "Guardando token: $token")
-        sharedPreferences.edit().putString(KEY_JWT_TOKEN, token).apply()
+        sharedPreferences.edit().putString(key(), token).apply()
     }
 
-    fun getToken(): String? {
-        val token = sharedPreferences.getString(KEY_JWT_TOKEN, null)
-        Log.d("CFDI_FAST_TOKEN", "Leyendo token: $token")
-        return token
-    }
+    fun getToken(): String? = sharedPreferences.getString(key(), null)
 
     fun clearToken() {
-        sharedPreferences.edit().remove(KEY_JWT_TOKEN).apply()
+        sharedPreferences.edit().remove(key()).apply()
     }
 
     companion object {

@@ -11,10 +11,18 @@ android {
         applicationId = "com.fdxsoft.cfdidata_scanner"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // URLs por ambiente (el usuario elige el ambiente en el login; Producción por defecto)
+        buildConfigField("String", "SATDATA_URL_DEMO", "\"https://satdata.fdxsoft.com/\"")
+        buildConfigField("String", "SATDATA_URL_PRD", "\"https://satdata.easyemailtemplate.com/\"")
+        buildConfigField("String", "EET_URL_DEMO", "\"https://easyemailtemplate-demo.fdxsoft.com/\"")
+        buildConfigField("String", "EET_URL_PRD", "\"https://easyemailtemplate.com/\"")
+        // Plantilla de EasyEmailTemplate por defecto para el correo de prueba (se puede cambiar en la app)
+        buildConfigField("String", "EET_TEMPLATE_DEFAULT", "\"4A83\"")
     }
 
     buildTypes {
@@ -28,6 +36,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

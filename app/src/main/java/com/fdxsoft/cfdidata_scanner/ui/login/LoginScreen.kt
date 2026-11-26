@@ -44,7 +44,16 @@ fun LoginScreen(
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(bottom = 32.dp)
+                modifier = Modifier.padding(bottom = 16.dp)
+            )
+
+            // Ambiente de trabajo (Producción por defecto)
+            com.fdxsoft.cfdidata_scanner.ui.EnvironmentSelector(
+                selected = viewModel.environment,
+                onSelected = { viewModel.selectEnvironment(it) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp)
             )
 
             Card(

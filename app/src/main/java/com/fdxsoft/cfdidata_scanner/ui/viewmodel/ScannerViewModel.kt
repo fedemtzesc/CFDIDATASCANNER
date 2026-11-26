@@ -4,17 +4,29 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import com.fdxsoft.cfdidata_scanner.data.api.RetrofitClientFiscal
 import com.fdxsoft.cfdidata_scanner.data.api.RetrofitClientEasyEmail
 import com.fdxsoft.cfdidata_scanner.data.model.*
+import com.fdxsoft.cfdidata_scanner.env.EnvironmentStore
+import com.fdxsoft.cfdidata_scanner.util.EmailSettingsStore
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class ScannerViewModel : ViewModel() {
+class ScannerViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val emailSettingsStore = EmailSettingsStore(application)
+
+    /** Ambiente en el que se trabaja (se muestra en la pantalla). */
+    val environment = EnvironmentStore.get(application)
+
+    /** true cuando SAT.DATA rechaza el token (vencido): la pantalla regresa al login. */
+    var sessionExpired by mutableStateOf(false)
 
     var isLoading by mutableStateOf(false)
     var statusMessage by mutableStateOf("Listo para escanear QR")
@@ -67,6 +79,15 @@ class ScannerViewModel : ViewModel() {
         }
     }
 
+    /** Mensaje del servidor (campo "message" del JSON de error) o el código HTTP. */
+    private fun serverMessage(errorBody: String?, code: Int): String {
+        return try {
+            JSONObject(errorBody ?: "").optString("message").ifBlank { "Código $code" }
+        } catch (e: Exception) {
+            "Código $code"
+        }
+    }
+
     fun processScannedQr(
         qrContent: String,
         latitude: Double = 0.0,
@@ -75,148 +96,139 @@ class ScannerViewModel : ViewModel() {
         if (isLoading) return
         isLoading = true
         isReadyForNext = false
-        detailedLogs = "=== INICIANDO FLUJO DE PROCESAMIENTO ==="
+        detailedLogs = "=== INICIANDO (${environment.label}) ==="
         statusMessage = "Procesando código QR fiscal..."
 
-        try {
-            val fiscalPayload = Gson().fromJson(qrContent, FiscalDataPayload::class.java)
-            val targetEmail = fiscalPayload.email ?: ""
-            appendLog("QR Leído. RFC: ${fiscalPayload.rfc} | Email: $targetEmail | Lat: $latitude, Lon: $longitude")
-
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    if (targetEmail.isBlank()) {
-                        withContext(Dispatchers.Main) {
-                            isLoading = false
-                            isReadyForNext = true
-                            statusMessage = "Error: El correo viene vacío en el QR"
-                            appendLog("❌ Error: Falta el correo electrónico.")
-                        }
-                        return@launch
-                    }
-
-                    // --- PASO 1: DESENCRIPTACIÓN FISCAL ---
-                    appendLog("--- [1/3] SERVIDOR FISCAL (Desencriptar) ---")
-
-                    val decryptReq = DecryptRequest(
-                        rfc = fiscalPayload.rfc,
-                        razonSocial = fiscalPayload.razonSocial,
-                        codigoPostal = fiscalPayload.codigoPostal,
-                        email = fiscalPayload.email,
-                        regimenFiscal = fiscalPayload.regimenFiscal,
-                        regimenFiscalDescripcion = null,
-                        usoCFDI = fiscalPayload.usoCFDI,
-                        usoCFDIDescripcion = null,
-                        latitude = latitude,
-                        longitude = longitude
-                    )
-                    appendLog("Request Fiscal:\n${Gson().toJson(decryptReq)}")
-
-                    val decryptRes = RetrofitClientFiscal.apiService.decryptData(decryptReq)
-                    if (!decryptRes.isSuccessful || decryptRes.body()?.data.isNullOrEmpty()) {
-                        val errorTxt = decryptRes.errorBody()?.string() ?: "Código ${decryptRes.code()}"
-                        appendLog("❌ Error Fiscal [${decryptRes.code()}]: $errorTxt")
-                        withContext(Dispatchers.Main) {
-                            isLoading = false
-                            isReadyForNext = true
-                            statusMessage = "Error al desencriptar datos fiscales"
-                        }
-                        return@launch
-                    }
-
-                    val detail = decryptRes.body()!!.data!!.first()
-                    appendLog("✔️ Datos fiscales desencriptados con éxito.")
-
-                    // --- PASO 2: LOGIN EN EASY EMAIL ---
-                    appendLog("--- [2/3] LOGIN EN EASY EMAIL ---")
-                    val easyLoginReq = EasyLoginRequest(username = "fedemtzesc", password = "Cali.2506")
-                    appendLog("Haciendo login en: https://easyemailtemplate.com/auth/v1/log-in")
-
-                    val easyLoginRes = RetrofitClientEasyEmail.apiService.login(easyLoginReq)
-                    if (!easyLoginRes.isSuccessful || easyLoginRes.body()?.data.isNullOrEmpty()) {
-                        val errLogin = easyLoginRes.errorBody()?.string() ?: "Código ${easyLoginRes.code()}"
-                        appendLog("❌ Error en Login EasyEmail [${easyLoginRes.code()}]: $errLogin")
-                        withContext(Dispatchers.Main) {
-                            isLoading = false
-                            isReadyForNext = true
-                            statusMessage = "Error al autenticar en EasyEmail"
-                        }
-                        return@launch
-                    }
-
-                    val jwtToken = easyLoginRes.body()!!.data!!.first().jwt!!
-                    RetrofitClientEasyEmail.easyAuthToken = jwtToken
-                    appendLog("✔️ Token JWT obtenido de EasyEmail exitosamente.")
-
-                    // --- PASO 3: ENVÍO DE CORREO INMEDIATO ---
-                    appendLog("--- [3/3] ENVÍO DE CORREO (Immediate Sending) ---")
-
-                    val regCode = detail.regimenFiscal ?: fiscalPayload.regimenFiscal ?: ""
-                    val regDesc = when {
-                        !detail.regimenFiscalDescripcion.isNullOrBlank() -> detail.regimenFiscalDescripcion!!
-                        else -> getRegimenDescripcion(regCode)
-                    }
-
-                    val usoCode = detail.usoCFDI ?: fiscalPayload.usoCFDI ?: ""
-                    // Priorizamos de forma robusta la descripción devuelta por el servidor desencriptado
-                    val usoDesc = when {
-                        !detail.usoCFDIDescripcion.isNullOrBlank() -> detail.usoCFDIDescripcion!!
-                        else -> getUsoCfdiDescripcion(usoCode)
-                    }
-
-                    val paramsMap = mutableMapOf<String, String>()
-                    paramsMap["rfc"] = detail.rfc ?: fiscalPayload.rfc ?: ""
-                    paramsMap["razonSocial"] = detail.razonSocial ?: fiscalPayload.razonSocial ?: ""
-                    paramsMap["codigoPostal"] = detail.codigoPostal ?: fiscalPayload.codigoPostal ?: ""
-                    paramsMap["regimenFiscal"] = regCode
-                    paramsMap["regimenFiscalDescripcion"] = regDesc
-                    paramsMap["usoCFDI"] = usoCode
-                    paramsMap["usoCFDIDescripcion"] = usoDesc
-                    paramsMap["latitude"] = latitude.toString()
-                    paramsMap["longitude"] = longitude.toString()
-
-                    val emailRequest = ImmediateSendingRequest(
-                        templateId = "4A83",
-                        recipients = listOf(targetEmail),
-                        params = paramsMap
-                    )
-
-                    val requestJsonStr = Gson().toJson(emailRequest)
-                    appendLog("Request Envío:\n$requestJsonStr")
-
-                    val emailRes = RetrofitClientEasyEmail.apiService.sendImmediateEmail(emailRequest)
-
-                    withContext(Dispatchers.Main) {
-                        isLoading = false
-                        isReadyForNext = true
-                        if (emailRes.isSuccessful) {
-                            val resBody = emailRes.body()
-                            statusMessage = "¡Correo enviado con éxito!"
-                            appendLog("✔️ Respuesta del servidor:\nMensaje: ${resBody?.message}\nStatus: ${resBody?.status}")
-                        } else {
-                            val errorBodyStr = emailRes.errorBody()?.string() ?: "Código ${emailRes.code()}"
-                            statusMessage = "Error HTTP ${emailRes.code()} en correo"
-                            appendLog("❌ Fallo en envío: $errorBodyStr")
-                        }
-                    }
-
-                } catch (e: Exception) {
-                    val errorDetail = e.localizedMessage ?: e.toString()
-                    appendLog("❌ EXCEPCIÓN:\n$errorDetail")
-                    Log.e("SCANNER_ERROR", "Excepción en flujo", e)
-                    withContext(Dispatchers.Main) {
-                        isLoading = false
-                        isReadyForNext = true
-                        statusMessage = "Excepción de red"
-                    }
-                }
-            }
+        val fiscalPayload = try {
+            Gson().fromJson(qrContent, FiscalDataPayload::class.java)
         } catch (e: Exception) {
-            appendLog("❌ Excepción al parsear QR: ${e.localizedMessage}")
+            null
+        }
+        if (fiscalPayload?.rfc.isNullOrBlank()) {
+            appendLog("❌ El código leído no es un QR de CFDI-FAST.")
             isLoading = false
             isReadyForNext = true
-            statusMessage = "Excepción al interpretar QR"
+            statusMessage = "El código no es un QR de CFDI-FAST"
+            return
         }
+        val targetEmail = fiscalPayload!!.email.orEmpty()
+        appendLog("QR leído. RFC: ${fiscalPayload.rfc} | Correo: $targetEmail")
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                // --- PASO 1: DESCIFRADO EN SAT.DATA (ambiente elegido) ---
+                appendLog("--- [1] SAT.DATA ${environment.label}: descifrar ---")
+                val decryptReq = DecryptRequest(
+                    rfc = fiscalPayload.rfc,
+                    razonSocial = fiscalPayload.razonSocial,
+                    codigoPostal = fiscalPayload.codigoPostal,
+                    email = fiscalPayload.email,
+                    regimenFiscal = fiscalPayload.regimenFiscal,
+                    regimenFiscalDescripcion = fiscalPayload.regimenFiscalDescripcion,
+                    usoCFDI = fiscalPayload.usoCFDI,
+                    usoCFDIDescripcion = fiscalPayload.usoCFDIDescripcion,
+                    latitude = latitude,
+                    longitude = longitude
+                )
+                val decryptRes = RetrofitClientFiscal.api(environment.satDataUrl).decryptData(decryptReq)
+                if (decryptRes.code() == 401) {
+                    withContext(Dispatchers.Main) {
+                        isLoading = false
+                        isReadyForNext = true
+                        statusMessage = "Tu sesión venció. Vuelve a iniciar sesión."
+                        appendLog("❌ Sesión vencida (401).")
+                        sessionExpired = true
+                    }
+                    return@launch
+                }
+                if (!decryptRes.isSuccessful || decryptRes.body()?.data.isNullOrEmpty()) {
+                    val msg = serverMessage(decryptRes.errorBody()?.string(), decryptRes.code())
+                    appendLog("❌ SAT.DATA [${decryptRes.code()}]: $msg")
+                    withContext(Dispatchers.Main) {
+                        isLoading = false
+                        isReadyForNext = true
+                        statusMessage = msg
+                    }
+                    return@launch
+                }
+
+                val detail = decryptRes.body()!!.data!!.first()
+                val regCode = detail.regimenFiscal ?: fiscalPayload.regimenFiscal ?: ""
+                val regDesc = detail.regimenFiscalDescripcion?.takeIf { it.isNotBlank() } ?: getRegimenDescripcion(regCode)
+                val usoCode = detail.usoCFDI ?: fiscalPayload.usoCFDI ?: ""
+                val usoDesc = detail.usoCFDIDescripcion?.takeIf { it.isNotBlank() } ?: getUsoCfdiDescripcion(usoCode)
+                appendLog("✔️ Datos descifrados:\n  RFC: ${detail.rfc}\n  Razón social: ${detail.razonSocial}\n  CP: ${detail.codigoPostal}\n  Correo: ${detail.email}\n  Régimen: $regDesc\n  Uso CFDI: $usoDesc")
+
+                // --- PASO 2 (opcional): CORREO DE PRUEBA CON EASYEMAILTEMPLATE ---
+                val email = emailSettingsStore.get()
+                if (!email.isConfigured) {
+                    appendLog("ℹ️ Correo no configurado: se omite el envío (Ajustes → Correo).")
+                    withContext(Dispatchers.Main) {
+                        isLoading = false
+                        isReadyForNext = true
+                        statusMessage = "¡Datos fiscales descifrados!"
+                    }
+                    return@launch
+                }
+
+                appendLog("--- [2] EasyEmailTemplate ${environment.label}: enviar correo ---")
+                val eet = RetrofitClientEasyEmail.api(environment.eetUrl)
+                val easyLoginRes = eet.login(EasyLoginRequest(username = email.username, password = email.password))
+                val jwt = easyLoginRes.body()?.data?.firstOrNull()?.jwt
+                if (!easyLoginRes.isSuccessful || jwt.isNullOrBlank()) {
+                    appendLog("❌ Login de EasyEmailTemplate [${easyLoginRes.code()}]: ${serverMessage(easyLoginRes.errorBody()?.string(), easyLoginRes.code())}")
+                    withContext(Dispatchers.Main) {
+                        isLoading = false
+                        isReadyForNext = true
+                        statusMessage = "Datos descifrados, pero no se pudo entrar a EasyEmailTemplate"
+                    }
+                    return@launch
+                }
+                RetrofitClientEasyEmail.easyAuthToken = jwt
+
+                val paramsMap = mapOf(
+                    "rfc" to (detail.rfc ?: fiscalPayload.rfc ?: ""),
+                    "razonSocial" to (detail.razonSocial ?: ""),
+                    "codigoPostal" to (detail.codigoPostal ?: ""),
+                    "regimenFiscal" to regCode,
+                    "regimenFiscalDescripcion" to regDesc,
+                    "usoCFDI" to usoCode,
+                    "usoCFDIDescripcion" to usoDesc,
+                    "latitude" to latitude.toString(),
+                    "longitude" to longitude.toString()
+                )
+                val recipient = detail.email?.takeIf { it.isNotBlank() } ?: targetEmail
+                val emailRes = eet.sendImmediateEmail(
+                    ImmediateSendingRequest(templateId = email.templateId, recipients = listOf(recipient), params = paramsMap)
+                )
+
+                withContext(Dispatchers.Main) {
+                    isLoading = false
+                    isReadyForNext = true
+                    if (emailRes.isSuccessful) {
+                        statusMessage = "¡Correo enviado a $recipient!"
+                        appendLog("✔️ Correo enviado: ${emailRes.body()?.message}")
+                    } else {
+                        statusMessage = "Datos descifrados, pero el correo falló (${emailRes.code()})"
+                        appendLog("❌ Envío de correo: ${serverMessage(emailRes.errorBody()?.string(), emailRes.code())}")
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("SCANNER_ERROR", "Excepción en flujo", e)
+                appendLog("❌ Error de red: ${e.localizedMessage ?: e.toString()}")
+                withContext(Dispatchers.Main) {
+                    isLoading = false
+                    isReadyForNext = true
+                    statusMessage = "No se pudo conectar con ${environment.label}"
+                }
+            }
+        }
+    }
+
+    fun loadEmailSettings() = emailSettingsStore.get()
+
+    fun saveEmailSettings(settings: com.fdxsoft.cfdidata_scanner.util.EmailSettings) {
+        emailSettingsStore.save(settings)
     }
 
     fun resetScanner() {

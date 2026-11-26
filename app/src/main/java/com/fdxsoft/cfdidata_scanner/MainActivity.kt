@@ -61,7 +61,10 @@ class MainActivity : ComponentActivity() {
                         MainScreen(
                             hasCameraPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
                             onRequestPermissions = { checkAndRequestPermissions() },
-                            onLogout = { isLoggedIn = false }
+                            onLogout = {
+                                loginViewModel.logout()
+                                isLoggedIn = false
+                            }
                         )
                     }
                 }
@@ -97,6 +100,24 @@ fun MainScreen(
 ) {
     val viewModel: ScannerViewModel = viewModel()
     var isScanning by remember { mutableStateOf(false) }
+    var showEmailSettings by remember { mutableStateOf(false) }
+
+    // Si SAT.DATA rechaza el token (vencido), regresa al login.
+    LaunchedEffect(viewModel.sessionExpired) {
+        if (viewModel.sessionExpired) onLogout()
+    }
+
+    if (showEmailSettings) {
+        EmailSettingsDialog(
+            initial = viewModel.loadEmailSettings(),
+            environmentLabel = viewModel.environment.label,
+            onSave = {
+                viewModel.saveEmailSettings(it)
+                showEmailSettings = false
+            },
+            onDismiss = { showEmailSettings = false }
+        )
+    }
     val context = LocalContext.current
     val fusedLocationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
 
@@ -115,13 +136,25 @@ fun MainScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Escáner Fiscal QR",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold
-            )
-            TextButton(onClick = onLogout) {
-                Text(text = "Salir", color = MaterialTheme.colorScheme.error)
+            Column {
+                Text(
+                    text = "Escáner Fiscal QR",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Ambiente: ${viewModel.environment.label}",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { showEmailSettings = true }) {
+                    Text(text = "Correo")
+                }
+                TextButton(onClick = onLogout) {
+                    Text(text = "Salir", color = MaterialTheme.colorScheme.error)
+                }
             }
         }
 
@@ -285,5 +318,52 @@ fun FastZXingCameraView(onQrScanned: (String) -> Unit) {
                 barcodeView.resume()
             }
         }
+    )
+}
+
+/** Cuenta de EasyEmailTemplate (opcional) para mandar el correo de prueba; se guarda cifrada y por ambiente. */
+@Composable
+fun EmailSettingsDialog(
+    initial: com.fdxsoft.cfdidata_scanner.util.EmailSettings,
+    environmentLabel: String,
+    onSave: (com.fdxsoft.cfdidata_scanner.util.EmailSettings) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var user by remember { mutableStateOf(initial.username) }
+    var password by remember { mutableStateOf(initial.password) }
+    var template by remember { mutableStateOf(initial.templateId) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Correo de prueba ($environmentLabel)") },
+        text = {
+            Column {
+                Text(
+                    text = "Opcional. Si lo dejas vacío, el escáner solo descifra y muestra los datos.",
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = user, onValueChange = { user = it },
+                    label = { Text("Usuario de EasyEmailTemplate") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                )
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it },
+                    label = { Text("Contraseña") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                )
+                OutlinedTextField(
+                    value = template, onValueChange = { template = it },
+                    label = { Text("ID de plantilla") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(com.fdxsoft.cfdidata_scanner.util.EmailSettings(user, password, template))
+            }) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
 }
