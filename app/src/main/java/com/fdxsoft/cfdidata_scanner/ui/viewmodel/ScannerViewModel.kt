@@ -142,7 +142,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     return@launch
                 }
                 if (!decryptRes.isSuccessful || decryptRes.body()?.data.isNullOrEmpty()) {
-                    val msg = serverMessage(decryptRes.errorBody()?.string(), decryptRes.code())
+                    val msg = when (decryptRes.code()) {
+                        // SAT.DATA solo descifra para cuentas de negocio (BUSINESS) o administrador
+                        403 -> "Esta cuenta no es de negocio. Entra con la cuenta de negocio de SAT.DATA (${environment.label})."
+                        // 400 «QR no válido para este ambiente», 409 «cuenta no activada»: su mensaje dice qué hacer
+                        else -> com.fdxsoft.cfdidata_scanner.util.ServerError.message(decryptRes, "No se pudieron descifrar los datos")
+                    }
                     appendLog("❌ SAT.DATA [${decryptRes.code()}]: $msg")
                     withContext(Dispatchers.Main) {
                         isLoading = false

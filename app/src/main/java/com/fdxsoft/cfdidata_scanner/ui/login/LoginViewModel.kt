@@ -75,10 +75,12 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                         RetrofitClientFiscal.authToken = token
                         isLoginSuccess = true
                         onSuccess()
-                    } else if (response.code() == 429) {
-                        errorMessage = "Demasiados intentos. Espera un momento e intenta de nuevo."
+                    } else if (body != null) {
+                        errorMessage = body.message ?: "Usuario o contraseña incorrectos"
                     } else {
-                        errorMessage = body?.message ?: "Usuario o contraseña incorrectos (${response.code()})"
+                        // 401 con «Usuario o contraseña incorrectos» o el bloqueo por intentos fallidos («Intenta de
+                        // nuevo en N minuto(s)»), o 429 del límite de peticiones: viene en errorBody, no en body()
+                        errorMessage = com.fdxsoft.cfdidata_scanner.util.ServerError.message(response, "No se pudo iniciar sesión")
                     }
                 }
             } catch (e: Exception) {
