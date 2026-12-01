@@ -1,5 +1,6 @@
 package com.fdxsoft.cfdidata_scanner.ui.login
 
+import com.fdxsoft.cfdidata_scanner.data.api.Respaldo
 import android.app.Application
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -30,9 +31,11 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     init {
-        val saved = tokenManager.getToken()
-        if (!saved.isNullOrBlank()) {
-            RetrofitClientFiscal.authToken = saved
+        // Las sesiones guardadas de los dos ambientes (la del otro es el respaldo)
+        AppEnvironment.entries.forEach { env ->
+            tokenManager.getToken(env)?.takeIf { it.isNotBlank() }?.let { RetrofitClientFiscal.tokens[env] = it }
+        }
+        if (!tokenManager.getToken().isNullOrBlank()) {
             isLoginSuccess = true
         }
     }
@@ -46,7 +49,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
     /** Cierra la sesión del ambiente actual. */
     fun logout() {
         tokenManager.clearToken()
-        RetrofitClientFiscal.authToken = null
+        RetrofitClientFiscal.tokens.clear()
         password = ""
         isLoginSuccess = false
     }
@@ -59,20 +62,22 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
 
         isLoading = true
         errorMessage = null
-        val baseUrl = environment.satDataUrl
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                RetrofitClientFiscal.authToken = null
-                val response = RetrofitClientFiscal.api(baseUrl).login(LoginRequest(username.trim(), password))
+                RetrofitClientFiscal.tokens.clear()
+                val pedido = LoginRequest(username.trim(), password)
+                val r = Respaldo.llamar(environment) { it.login(pedido) }
+                val response = r.response
 
                 withContext(Dispatchers.Main) {
                     isLoading = false
                     val body = response.body()
                     val token = body?.jwt?.replace("\"", "")?.trim()?.removePrefix("Bearer ")?.trim().orEmpty()
                     if (response.isSuccessful && body?.status == true && token.isNotBlank() && token != "NO_TOKEN") {
-                        tokenManager.saveToken(token)
-                        RetrofitClientFiscal.authToken = token
+                        tokenManager.saveToken(r.ambiente, token)
+                        RetrofitClientFiscal.tokens[r.ambiente] = token
+                        sesionDeRespaldo(r.ambiente, pedido)
                         isLoginSuccess = true
                         onSuccess()
                     } else if (body != null) {
@@ -89,6 +94,23 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                     isLoading = false
                     errorMessage = "No se pudo conectar con ${environment.label}: ${e.localizedMessage}"
                 }
+            }
+        }
+    }
+
+    /** Abre sesión también en el otro ambiente, para usarlo si el elegido no responde. No estorba si falla. */
+    private fun sesionDeRespaldo(usado: AppEnvironment, pedido: LoginRequest) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val otro = usado.otro()
+            try {
+                val body = RetrofitClientFiscal.api(otro).login(pedido).body()
+                val token = body?.jwt?.replace("\"", "")?.trim()?.removePrefix("Bearer ")?.trim().orEmpty()
+                if (body?.status == true && token.isNotBlank() && token != "NO_TOKEN") {
+                    tokenManager.saveToken(otro, token)
+                    RetrofitClientFiscal.tokens[otro] = token
+                }
+            } catch (e: Exception) {
+                Log.w("LOGIN", "Sin sesión de respaldo en ${otro.label}: ${e.message}")
             }
         }
     }

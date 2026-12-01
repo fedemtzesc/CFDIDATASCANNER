@@ -130,12 +130,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     latitude = latitude,
                     longitude = longitude
                 )
-                val decryptRes = RetrofitClientFiscal.api(environment.satDataUrl).decryptData(decryptReq)
+                val r = com.fdxsoft.cfdidata_scanner.data.api.Respaldo.llamar(environment) { it.decryptData(decryptReq) }
+                val decryptRes = r.response
+                if (r.respaldo) appendLog("⚠ ${environment.label} no respondió: se usó ${r.ambiente.label}")
                 if (decryptRes.code() == 401) {
                     withContext(Dispatchers.Main) {
                         isLoading = false
                         isReadyForNext = true
-                        statusMessage = "Tu sesión venció. Vuelve a iniciar sesión."
+                        statusMessage = if (r.respaldo) "${environment.label} no respondió y no tienes sesión en " +
+                            "${r.ambiente.label}: vuelve a iniciar sesión (se abre en los dos)." else "Tu sesión venció. Vuelve a iniciar sesión."
                         appendLog("❌ Sesión vencida (401).")
                         sessionExpired = true
                     }

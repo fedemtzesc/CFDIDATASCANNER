@@ -48,6 +48,8 @@ class AuthInterceptor(private val getToken: () -> String?) : Interceptor {
 private fun httpClient(getToken: () -> String?): OkHttpClient {
     val builder = OkHttpClient.Builder()
         .addInterceptor(AuthInterceptor(getToken))
+        // Si el servidor no contesta pronto, se pasa al otro ambiente (respaldo)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
     if (BuildConfig.DEBUG) {
         builder.addInterceptor(HttpLoggingInterceptor().apply {
@@ -57,14 +59,16 @@ private fun httpClient(getToken: () -> String?): OkHttpClient {
     return builder.build()
 }
 
+/** Un cliente de SAT.DATA por ambiente, cada uno con su sesión (token). */
 object RetrofitClientFiscal {
-    @Volatile var authToken: String? = null
-    private val services = ConcurrentHashMap<String, FiscalApiService>()
+    /** Token de cada ambiente (se abre sesión en los dos para el respaldo). */
+    val tokens = ConcurrentHashMap<com.fdxsoft.cfdidata_scanner.env.AppEnvironment, String>()
+    private val services = ConcurrentHashMap<com.fdxsoft.cfdidata_scanner.env.AppEnvironment, FiscalApiService>()
 
-    fun api(baseUrl: String): FiscalApiService = services.getOrPut(baseUrl) {
+    fun api(env: com.fdxsoft.cfdidata_scanner.env.AppEnvironment): FiscalApiService = services.getOrPut(env) {
         Retrofit.Builder()
-            .baseUrl(baseUrl)
-            .client(httpClient { authToken })
+            .baseUrl(env.satDataUrl)
+            .client(httpClient { tokens[env] })
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(FiscalApiService::class.java)

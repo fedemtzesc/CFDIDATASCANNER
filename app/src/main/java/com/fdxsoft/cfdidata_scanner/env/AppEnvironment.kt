@@ -8,6 +8,9 @@ enum class AppEnvironment(val label: String, val satDataUrl: String, val eetUrl:
     PRODUCCION("Producción", BuildConfig.SATDATA_URL_PRD, BuildConfig.EET_URL_PRD),
     DEMO("Demo", BuildConfig.SATDATA_URL_DEMO, BuildConfig.EET_URL_DEMO);
 
+    /** El otro ambiente: el respaldo si éste no responde (los dos SAT.DATA usan la misma llave de cifrado). */
+    fun otro(): AppEnvironment = if (this == PRODUCCION) DEMO else PRODUCCION
+
     companion object {
         val DEFAULT = PRODUCCION
     }

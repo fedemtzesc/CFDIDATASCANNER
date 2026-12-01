@@ -143,7 +143,7 @@ fun MainScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Ambiente: ${viewModel.environment.label}",
+                    text = "Ambiente: ${viewModel.environment.label} · v${BuildConfig.VERSION_NAME}",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.primary
                 )

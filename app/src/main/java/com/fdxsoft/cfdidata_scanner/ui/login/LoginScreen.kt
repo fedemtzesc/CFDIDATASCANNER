@@ -53,7 +53,14 @@ fun LoginScreen(
                 onSelected = { viewModel.selectEnvironment(it) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 16.dp)
+                    .padding(bottom = 4.dp)
+            )
+            // Versión de la app (para soporte: saber qué versión tiene el usuario)
+            androidx.compose.material3.Text(
+                text = "Versión ${com.fdxsoft.cfdidata_scanner.BuildConfig.VERSION_NAME}",
+                color = androidx.compose.ui.graphics.Color.Gray,
+                fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp),
+                modifier = Modifier.padding(bottom = 12.dp)
             )
 
             Card(
